@@ -6,8 +6,8 @@ import type {
   TablesRecordTypeMap,
   TableState,
 } from "../protocol";
-import { DATABASE_ROOT } from "./constants.ts";
 import type { OPFS } from "./opfs.ts";
+import { DATABASE_ROOT } from "./utils";
 import { validDbNameAndVersion, validNewDbSchema } from "./validations.ts";
 
 const getDbDirName = (dbName: string, dbVersion: number) =>
@@ -60,14 +60,18 @@ export async function createTable(
   tableSchema: TableSchema,
 ): Promise<TableState<TableRecordType>> {
   validDbNameAndVersion(dbName, dbVersion);
-  const dbDirName = `${dbName}__${dbVersion}`;
-  const dbDirPath = `${DATABASE_ROOT}/${dbDirName}`;
+  const dbDirName = getDbDirName(dbName, dbVersion);
+  const dbDirPath = getDbDirPath(dbDirName);
   const metadataJsonPath = `${dbDirPath}/${tableName}/metadata.json`;
   const metadataJsonContent = JSON.stringify(tableSchema, null, 2);
   await drive.file.write(metadataJsonPath, metadataJsonContent, true);
   /** TODO: create table and return table state
    */
-  return {} as TableState<TableRecordType>;
+  return {
+    tableName,
+    newRecord: tableSchema.newRecordValue,
+    records: [],
+  };
 }
 
 export async function createDb(

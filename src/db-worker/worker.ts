@@ -10,7 +10,7 @@ import {
   acquireExclusiveLockFor,
   LOCKABLE_ENTITIES,
   tryPromise,
-} from "../utils/index.ts";
+} from "./utils/index.ts";
 import { serializeError } from "./errors.ts";
 import { OPFS } from "./opfs.ts";
 import { runTableOperation } from "./table.ts";

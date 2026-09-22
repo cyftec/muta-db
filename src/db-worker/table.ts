@@ -12,7 +12,7 @@ import type {
   WhereOperator,
 } from "../protocol/index.ts";
 import { toJsonObject, type JsonObject } from "../protocol/json.ts";
-import { tryPromise } from "../utils/try-promise.ts";
+import { tryPromise } from "./utils/try-promise.ts";
 import { deriveState } from "./db-state.ts";
 import { DatabaseError } from "./errors.ts";
 import type { OPFS } from "./opfs.ts";
