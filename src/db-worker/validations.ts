@@ -4,9 +4,9 @@ import type {
   JsonObject,
   TableSchema,
 } from "../protocol";
-import { DATABASE_ROOT } from "./constants";
 import { DatabaseError } from "./errors";
 import type { OPFS } from "./opfs";
+import { DATABASE_ROOT } from "./utils";
 
 export const validDbRequest = (request: any): DbAgentRequest => {
   if (
