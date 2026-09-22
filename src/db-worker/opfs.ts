@@ -2,6 +2,7 @@ export type OpfsFile = { name: string; handle: FileSystemFileHandle };
 
 export type OPFS = {
   readonly directory: {
+    readonly create: (paths: string[]) => Promise<void>;
     readonly exists: (dirPath: string) => Promise<boolean>;
     readonly files: (
       dirPath: string,
@@ -130,6 +131,12 @@ export const OPFS = (function () {
   }
 
   const directory: OPFS["directory"] = {
+    async create(paths: string[], createIfNotExist?: boolean): Promise<void> {
+      for (let path of paths) {
+        await _getDirHandle(path, createIfNotExist);
+      }
+    },
+
     async exists(dirPath: string): Promise<boolean> {
       try {
         await _getDirHandle(dirPath);

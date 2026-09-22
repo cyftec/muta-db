@@ -1,6 +1,6 @@
-import { isDataMutation, isVersionMutation } from "./types.ts";
-import { filterRecords } from "./where.ts";
-import type { TableRecord } from "../protocol/comm.ts";
+import { isDataMutation, isVersionMutation } from "./models.ts";
+import { filterRecords } from "../db-agent/where.ts";
+import type { TableRecordType } from "../protocol/models.ts";
 import { DatabaseError } from "./errors.ts";
 
 export function createEmptyState(
@@ -9,7 +9,7 @@ export function createEmptyState(
 ): DbState {}
 
 function resolveTargetIndexes(
-  records: TableRecord[],
+  records: TableRecordType[],
   mutation: DataStoredMutation,
 ): number[] {
   if (mutation.scope === "record") {
@@ -68,7 +68,7 @@ export function applyMutation(
       const record = {
         ...mutation.mutation,
         id: assignedId,
-      } as TableRecord;
+      } as TableRecordType;
       records.push(record);
       break;
     }
@@ -85,7 +85,7 @@ export function applyMutation(
           ...records[index]!,
           ...mutation.mutation,
           id: records[index]!.id,
-        } as TableRecord;
+        } as TableRecordType;
       }
       break;
     }

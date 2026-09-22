@@ -1,82 +1,100 @@
-import { DatabaseError } from "./errors.ts";
+import type {
+  DbSchema,
+  DbState,
+  TableRecordType,
+  TableSchema,
+  TablesRecordTypeMap,
+  TableState,
+} from "../protocol";
+import { DATABASE_ROOT } from "./constants.ts";
 import type { OPFS } from "./opfs.ts";
-import type { BaseStoredMutation } from "./types.ts";
+import { validDbNameAndVersion, validNewDbSchema } from "./validations.ts";
 
-const DATABASE_ROOT = "root/events-db";
+const getDbDirName = (dbName: string, dbVersion: number) =>
+  `${dbName}__${dbVersion}`;
 
-function databaseDirectory(name: string): string {
-  return `${DATABASE_ROOT}/${name}`;
-}
+const getDbDirPath = (dbDirName: string) => `${DATABASE_ROOT}/${dbDirName}`;
 
-function eventsDirectory(name: string): string {
-  return `${databaseDirectory(name)}/events`;
-}
+export async function getAllDbSchemas(
+  drive: OPFS,
+): Promise<{ [DbName: string]: DbSchema }> {
+  const dbs: { [DbName: string]: DbSchema } = {};
+  const files = await drive.directory.files(DATABASE_ROOT);
 
-function eventFilePath(name: string, eventId: string): string {
-  return `${eventsDirectory(name)}/${eventId}.json`;
-}
-
-function parseMutation(content: string): StoredMutation {
-  const parsed = JSON.parse(content) as unknown;
-  if (typeof parsed !== "object" || parsed === null) {
-    throw new DatabaseError(
-      "INVALID_STORAGE",
-      "Mutation file must contain a JSON object",
-    );
-  }
-  const event = parsed as BaseStoredMutation;
-  if (typeof event.id !== "string" || event.id.length === 0) {
-    throw new DatabaseError(
-      "INVALID_STORAGE",
-      "Mutation file is missing a valid id",
-    );
-  }
-  if (event.type !== "data" && event.type !== "version") {
-    throw new DatabaseError(
-      "INVALID_STORAGE",
-      "Mutation file is missing a valid mutation type",
-    );
-  }
-  return event;
-}
-
-export class MutationStorage {
-  constructor(
-    private readonly drive: OPFS,
-    private readonly databaseName: string,
-  ) {}
-
-  async load(): Promise<StoredMutation[]> {
-    const directory = eventsDirectory(this.databaseName);
-    const exists = await this.drive.directory.exists(directory);
-    if (!exists) return [];
-
-    const items = await this.drive.directory.items(directory);
-    const events: StoredMutation[] = [];
-    for (const item of items) {
-      if (!item.endsWith(".json")) continue;
-      const content = await this.drive.file.content(`${directory}/${item}`);
-      events.push(parseMutation(content));
-    }
-    return events;
-  }
-
-  async append(event: StoredMutation): Promise<void> {
-    const directory = eventsDirectory(this.databaseName);
-    const directoryExists = await this.drive.directory.exists(directory);
-    if (!directoryExists) {
-      await this.drive.directory.create(directory, true);
-    }
-
-    const path = eventFilePath(this.databaseName, event.id);
-    const exists = await this.drive.file.exists(path);
-    if (exists) {
-      throw new DatabaseError(
-        "DUPLICATE_EVENT",
-        `Mutation file already exists: ${event.id}`,
+  for (let opfsFile of files) {
+    if (opfsFile.handle.kind === "file") {
+      console.error(
+        `Unknown file found in the database folder '${DATABASE_ROOT}' with name '${opfsFile.name}'`,
       );
+      continue;
     }
 
-    await this.drive.file.create(path, JSON.stringify(event, null, 2));
+    /**
+     * TODO: validate if all the directory names are like
+     * `${string}__${number}` or not. If not then some invalid
+     * directory got created in current DATABASE_ROOT folder
+     */
+
+    const [dbName, dbVersionString] = opfsFile.name.split("__");
+
+    /** TODO: rest of the logic to
+     * - fetch the directory names and metadata.json files from
+     * subdirectories (table-named)
+     * - prepare the dbSchema from the directory names (db & tables)
+     * & the metadata.json files
+     * - push the schema into 'dbs' variable
+     * - return the 'dbs' variable
+     */
+
+    dbs[dbName as string] = {} as DbSchema;
   }
+
+  return dbs;
+}
+
+export async function createTable(
+  drive: OPFS,
+  dbName: string,
+  dbVersion: number,
+  tableName: string,
+  tableSchema: TableSchema,
+): Promise<TableState<TableRecordType>> {
+  validDbNameAndVersion(dbName, dbVersion);
+  const dbDirName = `${dbName}__${dbVersion}`;
+  const dbDirPath = `${DATABASE_ROOT}/${dbDirName}`;
+  const metadataJsonPath = `${dbDirPath}/${tableName}/metadata.json`;
+  const metadataJsonContent = JSON.stringify(tableSchema, null, 2);
+  await drive.file.write(metadataJsonPath, metadataJsonContent, true);
+  /** TODO: create table and return table state
+   */
+  return {} as TableState<TableRecordType>;
+}
+
+export async function createDb(
+  dbSchema: DbSchema,
+  drive: OPFS,
+): Promise<DbState<TablesRecordTypeMap>> {
+  const { name, version, tables } = await validNewDbSchema(dbSchema, drive);
+  const dbState = {} as DbState<TablesRecordTypeMap>;
+
+  for (let [tableName, tableSchema] of Object.entries(tables)) {
+    const tableState = await createTable(
+      drive,
+      name,
+      version,
+      tableName,
+      tableSchema,
+    );
+    const { tableName: _tableName, ...tableStateWithoutName } = tableState;
+    dbState[tableName] = tableStateWithoutName;
+  }
+
+  /** TODO: Once new db creation is done,
+   * - fetch the db schema (files from OPFS) using 'getAllDbSchemas'
+   * - match it with input dbSchema
+   * - if matched incorrect, throw error, cleanup incorrectly created db
+   * - if matched correct, prepare the db-state and return it
+   */
+
+  return dbState;
 }

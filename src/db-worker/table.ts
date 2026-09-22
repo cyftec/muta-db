@@ -1,17 +1,18 @@
-import { openWorkerDatabase } from "../db-agent.ts";
+import { openWorkerDatabase } from "../db-agent/index.ts";
 import type {
+  ComparableValue,
   Database,
   DbOperation,
   DbOperationResponse,
+  JsonValue,
   TableOperationType,
-  TableRecord,
+  TableRecordType,
   TableSchema,
-  WhereInput,
-  WhereQueryApi,
+  WhereClause,
+  WhereOperator,
 } from "../protocol/index.ts";
 import { toJsonObject, type JsonObject } from "../protocol/json.ts";
 import { tryPromise } from "../utils/try-promise.ts";
-import { filterRecords } from "./where.ts";
 import { deriveState } from "./db-state.ts";
 import { DatabaseError } from "./errors.ts";
 import type { OPFS } from "./opfs.ts";
@@ -48,25 +49,115 @@ async function syncContextFromStorage(context: DatabaseContext): Promise<void> {
   );
 }
 
-export class WhereQuery<
-  TRecord extends TableRecord,
-> implements WhereQueryApi<TRecord> {
+export class WhereQuery<TRecord extends TableRecordType> {
   constructor(
     private readonly context: DatabaseContext,
     private readonly tableName: string,
     private readonly where: WhereClause,
   ) {}
 
-  private get records(): TableRecord[] {
+  private get records(): TableRecordType[] {
     return this.context.state.tables[this.tableName] ?? [];
   }
 
+  private escapeRegExp(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  private likePatternToRegExp(pattern: string): RegExp {
+    const escaped = this.escapeRegExp(pattern)
+      .replace(/%/g, ".*")
+      .replace(/_/g, ".");
+    return new RegExp(`^${escaped}$`, "i");
+  }
+
+  private compareComparable(
+    fieldValue: JsonValue | undefined,
+    bound: ComparableValue,
+  ): number | null {
+    if (typeof fieldValue === "number" && typeof bound === "number") {
+      if (fieldValue === bound) return 0;
+      return fieldValue > bound ? 1 : -1;
+    }
+    if (typeof fieldValue === "string" && typeof bound === "string") {
+      if (fieldValue === bound) return 0;
+      return fieldValue > bound ? 1 : -1;
+    }
+    return null;
+  }
+
+  private isWithinBounds(
+    fieldValue: JsonValue | undefined,
+    min: ComparableValue,
+    max: ComparableValue,
+  ): boolean {
+    const lower = this.compareComparable(fieldValue, min);
+    const upper = this.compareComparable(fieldValue, max);
+    if (lower === null || upper === null) return false;
+    return lower >= 0 && upper <= 0;
+  }
+
+  private matchOperator(
+    fieldValue: JsonValue | undefined,
+    operator: WhereOperator,
+  ): boolean {
+    switch (operator.op) {
+      case "eq":
+        return fieldValue === operator.value;
+      case "neq":
+        return fieldValue !== operator.value;
+      case "gt": {
+        const compared = this.compareComparable(fieldValue, operator.value);
+        return compared !== null && compared > 0;
+      }
+      case "gte": {
+        const compared = this.compareComparable(fieldValue, operator.value);
+        return compared !== null && compared >= 0;
+      }
+      case "lt": {
+        const compared = this.compareComparable(fieldValue, operator.value);
+        return compared !== null && compared < 0;
+      }
+      case "lte": {
+        const compared = this.compareComparable(fieldValue, operator.value);
+        return compared !== null && compared <= 0;
+      }
+      case "between":
+        return this.isWithinBounds(fieldValue, operator.min, operator.max);
+      case "in":
+        return operator.values.some((value) => value === fieldValue);
+      case "like":
+        return (
+          typeof fieldValue === "string" &&
+          this.likePatternToRegExp(operator.pattern).test(fieldValue)
+        );
+      case "isNull":
+        return fieldValue === null || fieldValue === undefined;
+      case "isNotNull":
+        return fieldValue !== null && fieldValue !== undefined;
+    }
+  }
+
+  private filterRecords(
+    records: readonly TableRecordType[],
+    where: WhereClause,
+  ): TableRecordType[] {
+    return records.filter((record) => {
+      for (const [field, operator] of Object.entries(where)) {
+        if (!this.matchOperator(record[field], operator)) return false;
+      }
+      return true;
+    });
+  }
+
   async getFirst(): Promise<TRecord | undefined> {
-    return filterRecords(this.records, this.where)[0] as TRecord | undefined;
+    return this.filterRecords(this.records, this.where)[0] as
+      | TRecord
+      | undefined;
   }
 
   async getAll(): Promise<TRecord[]> {
-    return filterRecords(this.records, this.where) as TRecord[];
+    return this.filterRecords(this.records, this.where) as TRecord[];
   }
 
   async updateFirst(partial: Partial<TRecord>): Promise<TRecord | undefined> {
@@ -120,9 +211,9 @@ export class WhereQuery<
   }
 }
 
-export class TableApi<
-  TRecord extends TableRecord,
-> implements TableApiLike<TRecord> {
+export class DbTable<
+  TRecord extends TableRecordType,
+> implements Table<TRecord> {
   constructor(
     private readonly context: DatabaseContext,
     private readonly tableName: string,
@@ -200,30 +291,18 @@ export class TableApi<
 export function createTableApis<T extends TableSchema>(
   context: DatabaseContext,
   tables: readonly (keyof T & string)[],
-): { [K in keyof T]: TableApi<T[K]> } {
-  const apis = {} as { [K in keyof T]: TableApi<T[K]> };
+): { [K in keyof T]: DbTable<T[K]> } {
+  const apis = {} as { [K in keyof T]: DbTable<T[K]> };
   for (const table of tables) {
-    apis[table as keyof T] = new TableApi(context, table);
+    apis[table as keyof T] = new DbTable(context, table);
   }
   return apis;
 }
 
-function databaseTable(db: Database, tableName: string): TableApi<TableRecord> {
-  const api = db.apis[tableName];
-  if (api === undefined) {
-    throw new DatabaseError(
-      "UNKNOWN_TABLE",
-      `Table '${tableName}' is not registered`,
-    );
-  }
-  return api;
-}
-
-export function databaseSnapshot(db: Database): DbCacheSnapshot {
-  return {
-    events: [...db.context.events],
-    state: structuredClone(db.context.state),
-  };
+export function tableSnapshot(tableName: string) {
+  // when a table is mutated this method should immediately follow
+  // that mutation and return an updated snapshot of the table to the agent
+  return {};
 }
 
 export async function openDatabase(options: {
@@ -254,40 +333,12 @@ export async function openDatabase(options: {
     tables: options.tables,
     apis: createTableApis(context, options.tables) as Record<
       string,
-      TableApi<TableRecord>
+      DbTable<TableRecordType>
     >,
   };
 }
 
-export function createLocalDatabase<T extends TableSchema>(
-  db: Database,
-  tables: readonly (keyof T & string)[],
-): Database<T> {
-  const tableApis = {} as { [K in keyof T]: TableApi<T[K]> };
-  for (const table of tables) {
-    tableApis[table] = db.apis[table] as TableApi<T[typeof table]>;
-  }
-
-  return {
-    ...tableApis,
-    getMutations: () => db.context.events,
-    getState: () => db.context.state,
-    getDbVersion: () => db.context.state.dbVersion,
-    pushVersionUpdate: (
-      migration: JsonObject,
-      toVersion?: number,
-      eventSourceMetadata?: unknown,
-    ) =>
-      appendVersionMutation(
-        db.context,
-        migration,
-        toVersion,
-        eventSourceMetadata,
-      ),
-  };
-}
-
-async function runTableOperation(
+export async function runTableOperation(
   db: Database,
   operation: TableOperationType,
 ): Promise<DbOperationResult> {
@@ -297,18 +348,18 @@ async function runTableOperation(
     case "add-record":
       return {
         value: await databaseTable(db, operation.table).add(operation.record),
-        snapshot: databaseSnapshot(db),
+        snapshot: tableSnapshot(db),
       };
     case "update-record":
       return {
         value: await databaseTable(db, operation.table).update(
           operation.record,
         ),
-        snapshot: databaseSnapshot(db),
+        snapshot: tableSnapshot(db),
       };
     case "delete-record":
       await databaseTable(db, operation.table).delete(operation.recordId);
-      return { value: undefined, snapshot: databaseSnapshot(db) };
+      return { value: undefined, snapshot: tableSnapshot(db) };
     case "where-get-first": {
       const query = new WhereQuery(
         db.context,
@@ -333,7 +384,7 @@ async function runTableOperation(
       );
       return {
         value: await query.updateFirst(operation.mutation),
-        snapshot: databaseSnapshot(db),
+        snapshot: tableSnapshot(db),
       };
     }
     case "where-update-all": {
@@ -344,7 +395,7 @@ async function runTableOperation(
       );
       return {
         value: await query.updateAll(operation.mutation),
-        snapshot: databaseSnapshot(db),
+        snapshot: tableSnapshot(db),
       };
     }
     case "where-delete-first": {
@@ -355,7 +406,7 @@ async function runTableOperation(
       );
       return {
         value: await query.deleteFirst(),
-        snapshot: databaseSnapshot(db),
+        snapshot: tableSnapshot(db),
       };
     }
     case "where-delete-all": {
@@ -366,7 +417,7 @@ async function runTableOperation(
       );
       return {
         value: await query.deleteAll(),
-        snapshot: databaseSnapshot(db),
+        snapshot: tableSnapshot(db),
       };
     }
     case "push-version-update":
@@ -377,7 +428,7 @@ async function runTableOperation(
           operation.toVersion,
           operation.eventSourceMetadata,
         ),
-        snapshot: databaseSnapshot(db),
+        snapshot: tableSnapshot(db),
       };
     default: {
       const unknownType = (operation as { type?: string }).type ?? "unknown";
@@ -387,75 +438,4 @@ async function runTableOperation(
       );
     }
   }
-}
-
-export async function executeDbOperation(
-  operation: DbOperation,
-  drive: OPFS,
-): Promise<DbOperationResponse> {
-  if (operation.subtype === "db-state") {
-    const opened = await openDatabase({
-      name: operation.name,
-      tables: operation.tables,
-      drive,
-      initialVersion: operation.initialVersion,
-    });
-    return {
-      database: opened,
-      result: { value: undefined, snapshot: databaseSnapshot(opened) },
-    };
-  }
-
-  if (database === undefined) {
-    throw new DatabaseError(
-      "WORKER_NOT_INITIALIZED",
-      "Database worker received an operation before init",
-    );
-  }
-
-  const [result, error] = await tryPromise(
-    runTableOperation,
-    database,
-    operation,
-  );
-  const response: DbOperationResponse = {
-    identity: "db-operation-response",
-    requestId: request.id,
-    ...(outcome?.ok === true
-      ? { ok: true, dbState: outcome.dbState }
-      : { ok: false, error: serializeError(error) }),
-  };
-  return response;
-}
-
-export async function createDatabase<T extends TableSchema>(
-  config: CreateDatabaseConfig<T>,
-): Promise<Database<T>> {
-  if (config.useWorker === true) {
-    if (config.reconciler !== undefined) {
-      throw new DatabaseError(
-        "INVALID_CONFIG",
-        "Custom reconcilers are not supported when useWorker is true",
-      );
-    }
-    if (config.drive !== undefined) {
-      throw new DatabaseError(
-        "INVALID_CONFIG",
-        "Custom drives are not supported when useWorker is true. The worker uses OPFS directly.",
-      );
-    }
-    return openWorkerDatabase<T>({
-      name: config.name,
-      tables: config.tables,
-      initialVersion: config.initialVersion,
-    });
-  }
-
-  const db = await openDatabase({
-    name: config.name,
-    tables: config.tables,
-    drive: config.drive,
-    initialVersion: config.initialVersion ?? 1,
-  });
-  return createLocalDatabase(db, config.tables);
 }
