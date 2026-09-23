@@ -14,17 +14,19 @@ const getDbDirName = (dbName: string, dbVersion: number) =>
   `${dbName}__${dbVersion}`;
 
 const getDbDirPath = (dbDirName: string) => `${DATABASE_ROOT}/${dbDirName}`;
+const getTableDirPath = (dbDirPath: string, tableName: string) =>
+  `${dbDirPath}/${encodeURIComponent(tableName)}`;
 
 export async function getAllDbSchemas(
   drive: OPFS,
 ): Promise<{ [DbName: string]: DbSchema }> {
   const dbs: { [DbName: string]: DbSchema } = {};
-  const files = await drive.directory.files(DATABASE_ROOT);
+  const dirItems = await drive.directory.items(DATABASE_ROOT);
 
-  for (let opfsFile of files) {
-    if (opfsFile.handle.kind === "file") {
+  for (let dbFolder of dirItems) {
+    if (dbFolder.handle.kind === "file") {
       console.error(
-        `Unknown file found in the database folder '${DATABASE_ROOT}' with name '${opfsFile.name}'`,
+        `Unknown file found in the database folder '${DATABASE_ROOT}' with name '${dbFolder.name}'`,
       );
       continue;
     }
@@ -35,7 +37,11 @@ export async function getAllDbSchemas(
      * directory got created in current DATABASE_ROOT folder
      */
 
-    const [dbName, dbVersionString] = opfsFile.name.split("__");
+    const separator = dbFolder.name.lastIndexOf("__");
+    const dbName = dbFolder.name.slice(0, separator);
+    const dbVersion = Number(dbFolder.name.slice(separator + 2));
+    if (separator <= 0 || !Number.isInteger(dbVersion) || dbVersion < 1)
+      continue;
 
     /** TODO: rest of the logic to
      * - fetch the directory names and metadata.json files from
@@ -46,7 +52,19 @@ export async function getAllDbSchemas(
      * - return the 'dbs' variable
      */
 
-    dbs[dbName as string] = {} as DbSchema;
+    const tables: DbSchema["tables"] = {};
+    const tableEntries = await drive.directory.items(
+      getDbDirPath(dbFolder.name),
+    );
+    for (const table of tableEntries) {
+      if (table.handle.kind !== "directory") continue;
+      const metadataPath = `${getDbDirPath(dbFolder.name)}/${table.name}/metadata.json`;
+      if (!(await drive.file.exists(metadataPath))) continue;
+      tables[decodeURIComponent(table.name)] = JSON.parse(
+        await drive.file.content(metadataPath),
+      ) as TableSchema;
+    }
+    dbs[dbName] = { name: dbName, version: dbVersion, tables };
   }
 
   return dbs;
@@ -62,11 +80,11 @@ export async function createTable(
   validDbNameAndVersion(dbName, dbVersion);
   const dbDirName = getDbDirName(dbName, dbVersion);
   const dbDirPath = getDbDirPath(dbDirName);
-  const metadataJsonPath = `${dbDirPath}/${tableName}/metadata.json`;
+  const tableDirPath = getTableDirPath(dbDirPath, tableName);
+  const metadataJsonPath = `${tableDirPath}/metadata.json`;
   const metadataJsonContent = JSON.stringify(tableSchema, null, 2);
   await drive.file.write(metadataJsonPath, metadataJsonContent, true);
-  /** TODO: create table and return table state
-   */
+
   return {
     tableName,
     newRecord: tableSchema.newRecordValue,
@@ -101,4 +119,35 @@ export async function createDb(
    */
 
   return dbState;
+}
+
+export async function loadTableState(
+  drive: OPFS,
+  tableName: string,
+): Promise<StoredMutation[]> {
+  const tableDirPath = getTableDirPath(this.dbDirPath, tableName);
+  const files = await drive.directory.items(tableDirPath);
+  const mutations = files.sort(
+    (a, b) => Number(a.name.slice(0, -5)) - Number(b.name.slice(0, -5)),
+  );
+  return Promise.all(
+    mutations.map(async (mutation) => {
+      const data: unknown = await mutation.file.json();
+      return data as StoredMutation;
+    }),
+  );
+}
+
+export async function saveTableMutation(
+  drive: OPFS,
+  tableName: string,
+  mutation: StoredMutation,
+): Promise<void> {
+  let timestamp = await this.nextTimestamp();
+  let path = `${this.directory(tableName)}/${timestamp}.json`;
+  while (await drive.file.exists(path)) {
+    timestamp = await this.nextTimestamp();
+    path = `${this.directory(tableName)}/${timestamp}.json`;
+  }
+  await drive.file.write(path, JSON.stringify(mutation), true);
 }

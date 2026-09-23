@@ -1,10 +1,10 @@
-export type OpfsFile = { name: string; handle: FileSystemFileHandle };
+export type OpfsFile = { name: string; handle: FileSystemHandle };
 
 export type OPFS = {
   readonly directory: {
     readonly create: (paths: string[]) => Promise<void>;
     readonly exists: (dirPath: string) => Promise<boolean>;
-    readonly files: (
+    readonly items: (
       dirPath: string,
       createDirIfNotExists?: boolean,
     ) => Promise<OpfsFile[]>;
@@ -146,7 +146,7 @@ export const OPFS = (function () {
       return true;
     },
 
-    async files(
+    async items(
       dirPath: string,
       createDirIfNotExists?: boolean,
     ): Promise<OpfsFile[]> {
@@ -217,11 +217,8 @@ export const OPFS = (function () {
       const fileName = parts.at(-1)!;
       const parentDir = await _getParentDir(parts);
 
-      if (newFile) {
-        const existingFile = await parentDir.getFileHandle(fileName);
-        if (existingFile)
-          throw new OpfsError("FILE_EXISTS", "File already exists");
-      }
+      if (newFile && (await file.exists(filePath)))
+        throw new OpfsError("FILE_EXISTS", "File already exists");
 
       const handle = await parentDir.getFileHandle(fileName, { create: true });
       await _writeFile(handle, content);

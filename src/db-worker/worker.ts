@@ -1,23 +1,30 @@
 /// <reference lib="webworker" />
 
-import type {
-  DbOperation,
-  DbOperationRequest,
-  DbOperationResponse,
-  TableOperationType,
-} from "../protocol/models.ts";
 import {
   acquireExclusiveLockFor,
   LOCKABLE_ENTITIES,
   tryPromise,
 } from "./utils/index.ts";
-import { serializeError } from "./errors.ts";
+import { DatabaseError, serializeError } from "./errors.ts";
 import { OPFS } from "./opfs.ts";
-import { runTableOperation } from "./table.ts";
 import { validDbRequest } from "./validations.ts";
+import type { DbWorkerResponse } from "../protocol/intercom.ts";
 
 const self = globalThis as unknown as DedicatedWorkerGlobalScope;
 let queue = Promise.resolve();
+let lastMutationTimestamp = 0;
+type WorkerValue = Extract<DbWorkerResponse, { ok: true }>["response"];
+
+/** Generates the timestamp used as a mutation filename in this worker realm. */
+export async function generateUniqueTimestamp(): Promise<number> {
+  let timestamp = Date.now();
+  while (timestamp <= lastMutationTimestamp) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+    timestamp = Date.now();
+  }
+  lastMutationTimestamp = timestamp;
+  return timestamp;
+}
 
 async function executeDbOperation(
   request: DbOperationRequest,
