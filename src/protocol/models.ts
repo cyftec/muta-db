@@ -31,25 +31,20 @@ export type NewTableRecord<R extends TableRecordType> = Omit<R, "id"> & {
 
 export type TablesRecordTypeMap = { [tableName: string]: TableRecordType };
 
-export type ColumnContraints = {
+export type TableColumnSchema = {
+  name: string;
+  data: JsonRuntimePrimitive;
   nullable: boolean;
   maxSize: number | null;
   foreignTable: string | null;
-  check: WhereOperator | null;
+  checks: WhereOperator[];
   autoIncrement: boolean;
   default: JsonPrimitive;
 };
 
-/**
- * transferrable and clonable object
- * - main thread to worker thread transfer
- */
 export type TableSchema = {
-  columns: {
-    name: string;
-    type: JsonRuntimePrimitive;
-    constraints: ColumnContraints;
-  }[];
+  name: string;
+  columns: TableColumnSchema[];
   newRecordValue: NewTableRecord<TableRecordType>;
   lastAddedRecord: {
     id: number;
@@ -57,37 +52,24 @@ export type TableSchema = {
   };
 };
 
-/**
- * transferrable and clonable object
- * - worker thread to main thread transfer
- */
+export type DbSchema = {
+  name: string;
+  version: number;
+  tables: TableSchema[];
+};
+
 export type TableState<R extends TableRecordType> = {
+  dbName: string;
+  dbVersion: number;
   tableName: string;
   newRecord: R;
   records: R[];
 };
 
-/**
- * transferrable and clonable object
- * - main thread to worker thread transfer
- * - agent prepares this schema based on user input
- * and sends it to the worker thread for different types
- * of requests like creating new db, validating existing dbs, etc.
- */
-export type DbSchema = {
+export type DbState<Map extends TablesRecordTypeMap> = {
   name: string;
   version: number;
-  tables: { [TableName: string]: TableSchema };
-};
-
-/**
- * transferrable and clonable object
- * - worker thread to main thread transfer
- * - worker prepares after every mutation done on the db.
- * The agent should recieve this db-state and update
- * the public consumable database api for the end user use.
- */
-export type DbState<Map extends TablesRecordTypeMap> = {
+} & {
   [TableName in keyof Map]: {
     newRecord: Map[TableName];
     records: Map[TableName][];

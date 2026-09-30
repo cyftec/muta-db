@@ -4,55 +4,60 @@ import type {
   DbSchema,
   DbState,
   TableRecordType,
-  TableSchema,
   TablesRecordTypeMap,
   TableState,
   WhereClause,
 } from "./models.ts";
 
-export type DbQueryRequest = {
-  type: "get-db-state";
+export type QueryRequest =
+  | {
+      dbName: string;
+      dbVersion: number;
+      target: "database";
+      type: "get-state";
+    }
+  | {
+      dbName: string;
+      dbVersion: number;
+      target: "table";
+      type: "get-state";
+      tableName: string;
+    };
+export type DbMutationRequest = {
+  dbName: string;
+  dbVersion: number;
+  type: "migrate-db";
+  to: DbSchema;
+  from: DbSchema | null;
 };
-export type DbMutationRequest =
-  | { type: "create-db"; schema: DbSchema }
-  | { type: "drop-db"; schema: null }
-  | { type: "create-table"; tableName: string; schema: TableSchema }
-  | { type: "alter-table"; tableName: string; schema: TableSchema }
-  | { type: "drop-table"; tableName: string; schema: null };
-export type DbRequest = DbQueryRequest | DbMutationRequest;
-export type DbRequestType = DbRequest["type"];
+export type DbRequestType = (QueryRequest | DbMutationRequest)["type"];
 
-export type TableQueryRequest = {
-  type: "get-table-state";
-  tableName: string;
-  where: null;
-  singleRecord: null;
-  input: null;
-};
 export type TableMutationRequest =
   | {
+      dbName: string;
+      dbVersion: number;
       type: "add-record";
       tableName: string;
       where: null;
-      singleRecord: false;
       input: JsonObject;
     }
   | {
+      dbName: string;
+      dbVersion: number;
       type: "update-record";
       tableName: string;
       where: WhereClause;
-      singleRecord: boolean;
       input: JsonObject;
     }
   | {
+      dbName: string;
+      dbVersion: number;
       type: "delete-record";
       tableName: string;
       where: WhereClause;
-      singleRecord: boolean;
       input: null;
     };
-export type TableRequest = TableQueryRequest | TableMutationRequest;
-export type TableRequestType = TableRequest["type"];
+export type TableRequestType = (QueryRequest | TableMutationRequest)["type"];
 
 /**
  * required to batch multiple requests in one batch,
@@ -67,18 +72,13 @@ export type DbRequestsBatch = {
 export type DbAgentRequest = {
   identity: "db-agent-request";
   id: number;
-  dbName: string;
-  dbVersion: number;
   batch: DbRequestsBatch | null;
-  request: DbRequest | TableRequest;
+  request: QueryRequest | DbMutationRequest | TableMutationRequest;
 };
-
 export type DbWorkerResponse = {
   identity: "db-worker-response";
   requestId: number;
   batch: DbRequestsBatch | null;
-  dbName: string;
-  dbVersion: number;
 } & (
   | {
       ok: true;
@@ -86,3 +86,4 @@ export type DbWorkerResponse = {
     }
   | { ok: false; error: GenericError }
 );
+export type DbMutation = DbMutationRequest | TableMutationRequest;

@@ -7,8 +7,8 @@ import {
 } from "./utils/index.ts";
 import { DatabaseError, serializeError } from "./errors.ts";
 import { OPFS } from "./opfs.ts";
-import { validDbRequest } from "./validations.ts";
-import type { DbWorkerResponse } from "../protocol/intercom.ts";
+import type { DbAgentRequest, DbWorkerResponse } from "../protocol/intercom.ts";
+import { throwIfNot } from "./validations.ts";
 
 const self = globalThis as unknown as DedicatedWorkerGlobalScope;
 let queue = Promise.resolve();
@@ -27,9 +27,9 @@ export async function generateUniqueTimestamp(): Promise<number> {
 }
 
 async function executeDbOperation(
-  request: DbOperationRequest,
+  request: DbAgentRequest,
   drive: OPFS,
-): Promise<DbOperationResponse> {
+): Promise<DbWorkerResponse> {
   const operation = request.operation;
 
   if (operation.subtype === "db-get") {
@@ -94,7 +94,8 @@ async function executeDbOperation(
 }
 
 const onRequest = (event: MessageEvent<unknown>) => {
-  const request = validDbRequest(event.data);
+  const request = event.data as DbAgentRequest;
+  throwIfNot.aValidDbRequest(request);
   const executeRequest = async () => {
     await acquireExclusiveLockFor(LOCKABLE_ENTITIES.EVENTS_DB);
     const response = await executeDbOperation(request, OPFS);
