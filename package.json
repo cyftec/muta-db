@@ -15,7 +15,8 @@
     "test": "bun test"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "@cyftec/opfs": "0.0.2"
   },
   "peerDependencies": {
     "typescript": "^5"

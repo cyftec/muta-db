@@ -5,6 +5,7 @@
     "": {
       "name": "events-db",
       "devDependencies": {
+        "@cyftec/opfs": "0.0.2",
         "@types/bun": "latest",
       },
       "peerDependencies": {
@@ -13,6 +14,8 @@
     },
   },
   "packages": {
+    "@cyftec/opfs": ["@cyftec/opfs@0.0.2", "", {}, "sha512-Z3UA0CJ5aDZtRXxa1IJOoC67wnrLtgvxcJWiIUTT3H0ecjiXon6F/vm7eQ12bCu2v89qVKvgrf9WOOQrCJ2zTQ=="],
+
     "@types/bun": ["@types/bun@1.3.14", "", { "dependencies": { "bun-types": "1.3.14" } }, "sha512-h1hFqFVcvAvD9j9K7ZW7vd82aSA+rTdznZa+5bwvCwqSB1jmmfLcbIWhOLx1/+boy/xmjgCs/OMUL8hRJSmnPw=="],
 
     "@types/node": ["@types/node@26.2.0", "", { "dependencies": { "undici-types": "~8.3.0" } }, "sha512-5IviulTZeRNp2vAJ514cc/HUlY5nZ9fCbq9DMyC52BrhFZACo3nI0R7qBxhQmo/d27NFe96ur/b7Wwxklda+kg=="],
